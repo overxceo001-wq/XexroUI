@@ -2483,7 +2483,9 @@ end
 
 return function(window,settings)
 local folder=settings.Folder or "Default"
-local files=isfile and isfolder and makefolder and listfiles and readfile and writefile and delfile
+local hasRW=isfile and readfile and writefile
+local hasDirs=isfolder and makefolder
+local files=hasRW and hasDirs
 local mode=settings.ConfigStorage or "Auto"
 if mode=="Auto" then mode=files and "File" or "DataStore" end
 local manager={Storage=mode,Persistent=mode=="File" or (mode=="DataStore" and game.GameId~=0)}
@@ -2503,10 +2505,13 @@ assert(mode=="File" and files,"File storage unavailable")
 local dir="XexroUI/"..folder
 if action=="list" then
 local names={}
-if isfolder(dir) then
-for _,path in ipairs(listfiles(dir)) do
-local item=path:match("([^/\\]+)%.json$")
+if listfiles and isfolder(dir) then
+local entries=listfiles(dir)
+if type(entries)=="table" then
+for _,path in ipairs(entries) do
+local item=type(path)=="string" and path:match("([^/\\]+)%.json$")
 if valid(item) and isfile(dir.."/"..item..".json") then table.insert(names,item) end
+end
 end
 end
 table.sort(names)
@@ -2516,12 +2521,14 @@ local path=dir.."/"..name..".json"
 if action=="save" then
 if not isfolder("XexroUI") then makefolder("XexroUI") end
 if not isfolder(dir) then makefolder(dir) end
-assert(isfile(path) or #request("list")<20,"Maximum 20 configs")
+if listfiles then assert(isfile(path) or #request("list")<20,"Maximum 20 configs") end
 writefile(path,json)
-assert(readfile(path)==json,"Config write failed")
+local written=readfile(path)
+assert(type(written)=="string" and (written==json or written:gsub("\r\n","\n")==json:gsub("\r\n","\n")),"Config write failed")
 else
 assert(isfile(path),"Config not found")
 if action=="load" then return readfile(path) end
+assert(delfile,"delfile unavailable")
 delfile(path)
 assert(not isfile(path),"Delete failed")
 end
@@ -2799,7 +2806,9 @@ arrange()
 if placeId>0 then
 task.spawn(function()
 local ok,info=pcall(function()
-return game:GetService("MarketplaceService"):GetProductInfoAsync(placeId,Enum.InfoType.Asset)
+local service=game:GetService("MarketplaceService")
+local getInfo=service.GetProductInfoAsync or service.GetProductInfo
+return getInfo(service,placeId,Enum.InfoType.Asset)
 end)
 if name.Parent then
 name.Text=ok and info and info.Name and info.Name~="" and info.Name or ("Place "..placeId)
@@ -3751,6 +3760,11 @@ animation:Play()
 return animation
 end
 
+local innerStroke = (function()
+local ok, val = pcall(function() return Enum.BorderStrokePosition.Inner end)
+return ok and val or nil
+end)()
+
 local function glass(object, opacity)
 object.BackgroundTransparency = opacity
 -- A gradient on a CanvasGroup also tints and fades every child.
@@ -3762,7 +3776,7 @@ Transparency = NumberSequence.new(0, 0.06),
 })
 end
 return make("UIStroke", object, {
-ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = Enum.BorderStrokePosition.Inner,
+ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = innerStroke,
 Color = Color3.fromRGB(176, 204, 231), Transparency = 0.81,
 })
 end
@@ -3831,7 +3845,8 @@ local function hoverState(active)
 if style.disabled or target:GetAttribute("Disabled") then return end
 if style.flat then
 if not target:GetAttribute("Active") then
-target.BackgroundColor3=themed[target].Colors.Hover
+local state=themed[target]
+if state then target.BackgroundColor3=state.Colors.Hover end
 target.BackgroundTransparency=active and .45 or 1
 end
 outline.Transparency=active and .54 or 1
@@ -3845,12 +3860,12 @@ target.MouseLeave:Connect(function() hoverState(false) end)
 target.SelectionGained:Connect(function() hoverState(true) end)
 target.SelectionLost:Connect(function() hoverState(false) end)
 target.MouseButton1Down:Connect(function()
-if style.disabled then return end
+if style.disabled or target:GetAttribute("Disabled") then return end
 tween(outline, 0.1, { Transparency = 0.16 })
 end)
 target.MouseButton1Up:Connect(function()
-if style.disabled then return end
-tween(outline, 0.16, { Transparency = 0.48 })
+if style.disabled or target:GetAttribute("Disabled") then return end
+tween(outline, 0.16, { Transparency = style.flat and 1 or 0.48 })
 end)
 target.Activated:Connect(function()
 if style.disabled or target:GetAttribute("Disabled") then return end
@@ -4108,7 +4123,7 @@ Rotation = 108, Color = ColorSequence.new(tint, tint:Lerp(Color3.new(1, 1, 1), 0
 Transparency = NumberSequence.new(0.86, 0.93),
 })
 local outline = make("UIStroke", frame, {
-ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = Enum.BorderStrokePosition.Inner,
+ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = innerStroke,
 Color = tint, Transparency = 0.58, Thickness = 1,
 })
 local stripe = round(make("Frame", frame, {
@@ -4696,8 +4711,16 @@ return register(args, control)
 end
 
 function tab:AddKeybind(args)
-local control = { Value = args.Default }
-if type(control.Value) == "string" then control.Value = Enum.KeyCode[control.Value] end
+local function parseKey(key)
+if type(key) ~= "string" then return key end
+local ok, item = pcall(function() return Enum.KeyCode[key] end)
+return ok and item or nil
+end
+local defaultKey = parseKey(args.Default)
+if defaultKey ~= nil and (typeof(defaultKey) ~= "EnumItem" or defaultKey.EnumType ~= Enum.KeyCode) then
+defaultKey = nil
+end
+local control = { Value = defaultKey }
 local function takenBy(key)
 if not key or key.Name=="Unknown" then return end
 for _, other in ipairs(keybinds) do
@@ -4726,7 +4749,7 @@ if window.InputStudio then window.InputStudio.RefreshBindings() end
 end
 bindingsChanged()
 function control:SetValue(key)
-if type(key) == "string" then key = Enum.KeyCode[key] end
+key = parseKey(key)
 assert(typeof(key) == "EnumItem" and key.EnumType == Enum.KeyCode, "Expected KeyCode")
 assert(not takenBy(key),"Key already bound")
 release()
@@ -4964,7 +4987,15 @@ local world = make("WorldModel", view, {})
 local camera = make("Camera", view, {})
 view.CurrentCamera = camera
 if args.Model then
+local wasArchivable = args.Model.Archivable
+if not wasArchivable then
+pcall(function() args.Model.Archivable = true end)
+end
 local model = args.Model:Clone()
+if not wasArchivable then
+pcall(function() args.Model.Archivable = false end)
+end
+if model then
 model.Parent = world
 local bounds, size
 if model:IsA("Model") then
@@ -4974,6 +5005,7 @@ bounds, size = model.CFrame, model.Size
 end
 local distance = math.max(size.X, size.Y, size.Z) * 1.65
 camera.CFrame = CFrame.lookAt(bounds.Position + Vector3.new(distance, distance * 0.55, distance), bounds.Position)
+end
 end
 return view
 end
@@ -5121,12 +5153,12 @@ if token==version and long.Parent then tween(long,0.11,{Size=UDim2.fromOffset(on
 end
 if animated and on then task.delay(0.065,finish) else finish() end
 end
-function control:SetValue(value)
+function control:SetValue(value, silent)
 assert(type(value)=="boolean","Expected boolean")
 if self.Value==value then return end
 self.Value=value
 draw(true)
-if args.Callback then args.Callback(value) end
+if not silent and args.Callback then args.Callback(value) end
 end
 function control:SetDisabled(value)
 self.Disabled=value==true
@@ -5183,7 +5215,40 @@ assert(validUrl(keySystem.KeyUrl),
 "KeyUrl must be an HTTPS URL")
 end
 local locked = keySystem and true or false
-local playerGui = config.Parent or Players.LocalPlayer:WaitForChild("PlayerGui")
+local function resolveGuiParent()
+if config.Parent then return config.Parent end
+if type(gethui) == "function" then
+local ok, hui = pcall(gethui)
+if ok and typeof(hui) == "Instance" then return hui end
+end
+local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+if okCore and coreGui then
+local okProbe = pcall(function()
+local probe = Instance.new("Folder")
+probe.Parent = coreGui
+probe:Destroy()
+end)
+if okProbe then return coreGui end
+end
+local lp = Players.LocalPlayer
+while not lp do
+Players.PlayerAdded:Wait()
+lp = Players.LocalPlayer
+end
+return lp:WaitForChild("PlayerGui")
+end
+local playerGui = resolveGuiParent()
+if not config.Parent and config.AllowMultiple ~= true then
+for _, existing in ipairs(playerGui:GetChildren()) do
+if existing.Name == "XexroUI" and existing:IsA("ScreenGui") then existing:Destroy() end
+end
+local okLight, lighting = pcall(function() return game:GetService("Lighting") end)
+if okLight and lighting then
+for _, child in ipairs(lighting:GetChildren()) do
+if child.Name == "XexroBlur" and child:IsA("BlurEffect") then child:Destroy() end
+end
+end
+end
 local size = config.Size or Vector2.new(1000, 680)
 assert(size.X >= 500 and size.Y >= 250, "Window size must be at least 500 × 250")
 local gui = make("ScreenGui", playerGui, {
@@ -5230,7 +5295,7 @@ Rotation = 90, Transparency = NumberSequence.new(0.2, 1),
 })
 glass(panel, 0.16)
 local edge = make("UIStroke", panel, {
-ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = Enum.BorderStrokePosition.Inner,
+ApplyStrokeMode = Enum.ApplyStrokeMode.Border, BorderStrokePosition = innerStroke,
 Thickness = 2, Transparency = 0.18, Color = Color3.new(1, 1, 1),
 })
 local light = make("UIGradient", edge, {
@@ -5511,6 +5576,14 @@ local ids={}
 for id in pairs(values) do table.insert(ids,id) end
 local order={theme=1,presetTheme=1,accent=2,accentPreset=2}
 table.sort(ids,function(a,b) return (order[a] or 3)<(order[b] or 3) end)
+local savedKeys = {}
+for _, id in ipairs(ids) do
+local option = options[id]
+if option and not option.SkipConfig and table.find(keybinds, option) then
+savedKeys[option] = option.Value
+option.Value = nil
+end
+end
 for _,id in ipairs(ids) do
 local value=values[id]
 local option = options[id]
@@ -5531,7 +5604,16 @@ else
 option:SetValue(value)
 end
 end)
-if not ok then table.insert(failed, id) end
+if not ok then
+if savedKeys[option] ~= nil then
+local conflict = false
+for _, other in ipairs(keybinds) do
+if other ~= option and other.Value == savedKeys[option] then conflict = true; break end
+end
+if not conflict then option.Value = savedKeys[option] end
+end
+table.insert(failed, id)
+end
 else
 table.insert(failed,id)
 end
@@ -6040,9 +6122,10 @@ placeId.Name = "PlaceId"
 if game.PlaceId > 0 and not config.PlaceName then
 task.spawn(function()
 local ok, info = pcall(function()
-return MarketplaceService:GetProductInfoAsync(game.PlaceId, Enum.InfoType.Asset)
+local getInfo = MarketplaceService.GetProductInfoAsync or MarketplaceService.GetProductInfo
+return getInfo(MarketplaceService, game.PlaceId, Enum.InfoType.Asset)
 end)
-if ok and map.Parent then map.Text = info.Name end
+if ok and info and map.Parent then map.Text = info.Name end
 end)
 end
 
@@ -6053,8 +6136,8 @@ local pingIcon = icon(session, "gravity:antenna-signal", UDim2.fromOffset(9, 115
 local fps = label(session, "FPS ···", 11, UDim2.fromOffset(32, 89), UDim2.fromOffset(90, 20), muted, true)
 local ping = label(session, "Ping ···", 11, UDim2.fromOffset(32, 113), UDim2.fromOffset(90, 20), muted, true)
 if config.ShowPlayer==false then
-for _,node in ipairs({fpsIcon,pingIcon,fps,ping}) do
-node.Position=node.Position-UDim2.fromOffset(0,79)
+for _,node in pairs({fpsIcon,pingIcon,fps,ping}) do
+if node then node.Position=node.Position-UDim2.fromOffset(0,79) end
 end
 end
 fps.Name = "LiveFPS"
@@ -7538,37 +7621,39 @@ if c.paintShell then c.paintShell() end
 end
 
 function window:AddTab(args)
+args = args or {}
 tabCount += 1
 local index = tabCount
+local tabTitle = (type(args.Title) == "string" and args.Title ~= "") and args.Title or ("Tab " .. tostring(index))
 local tab = {}
 local layer=make("CanvasGroup",body,{Name="TabLayer",Size=UDim2.fromScale(1,1),Visible=false,BackgroundTransparency=1})
 local page = scrolling(layer, UDim2.fromOffset(pageX, c.pageY), UDim2.new(1, pageWidth, 1, c.pageHeight))
 table.insert(pages, page)
 tab.Page = page
-tab.Title = args.Title
+tab.Title = tabTitle
 tab.Index = index
 page.Visible = false
 local target = button(sidebar, "", UDim2.new(), UDim2.new(1, -6, 0, c.compact and 44 or 36), function()
 tab:Select()
 end,{flat=c.modern})
 target.LayoutOrder = tabCount*10000
-target.Name = args.Title
-target.Visible = string.find(string.lower(args.Title), string.lower(search.Text), 1, true) ~= nil
+target.Name = tabTitle
+target.Visible = string.find(string.lower(tabTitle), string.lower(search.Text), 1, true) ~= nil
 local hasIcon = icon(target, args.Icon, UDim2.fromOffset(sidebarCollapsed and 15 or 11, c.compact and 14 or 10))
 local indent=math.clamp(args.Indentation or 0,0,3)*12
 local left = (hasIcon and 35 or 11)+indent
 if hasIcon and not sidebarCollapsed then hasIcon.Position=UDim2.fromOffset(11+indent,10) end
-local titleLabel = label(target, args.Title, 15, UDim2.fromOffset(left, 0), UDim2.new(1, -left - 8, 1, 0))
+local titleLabel = label(target, tabTitle, 15, UDim2.fromOffset(left, 0), UDim2.new(1, -left - 8, 1, 0))
 titleLabel.Name = "TabTitle"
 -- Selection decides this label's color, not the generic text tween.
 themeState.Bindings[titleLabel].TextColor3=nil
 titleLabel.Visible = not sidebarCollapsed
 local function showTabTip()
 if not sidebarCollapsed then return end
-showTip(target,args.Title,true)
+showTip(target,tabTitle,true)
 end
 local function hideTabTip()
-if tooltip.Text==args.Title then tooltip.Visible=false end
+if tooltip.Text==tabTitle then tooltip.Visible=false end
 end
 target.MouseEnter:Connect(showTabTip)
 target.SelectionGained:Connect(showTabTip)
@@ -7582,7 +7667,7 @@ Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(20, 16), ZIndex = 2
 }), 8)
 tab.Button = target
 tab.Badge = badge
-local item = { page = page, button = target, label = titleLabel, badge = badge, badgeOn = false, icon = hasIcon, tab = tab, title = args.Title, iconName = args.Icon, index = index }
+local item = { page = page, button = target, label = titleLabel, badge = badge, badgeOn = false, icon = hasIcon, tab = tab, title = tabTitle, iconName = args.Icon, index = index }
 item.indent=indent
 function tab:AddTab(child)
 child=table.clone(child)
@@ -7677,7 +7762,7 @@ if item.icon then window:BindColor(item.icon,"ImageColor3",active and "Accent" o
 end
 item.label.TextColor3 = active and themeState.Colors.Accent or themeState.Colors.Text
 end
-heading.Text = args.Title
+heading.Text = tabTitle
 -- Slide from the tab's side of the window.
 page:SetAttribute("SlideDirection", direction)
 page.Position = UDim2.fromOffset(pageX + 18 * direction, c.pageY)
