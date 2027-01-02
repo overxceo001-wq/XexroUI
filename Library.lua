@@ -2229,16 +2229,20 @@ local dot=round(make("Frame",hit,{Name="Signal",Size=UDim2.fromOffset(15,15),
 Position=UDim2.fromOffset(14,14),BackgroundColor3=Color3.fromHex(color),BorderSizePixel=0}),8)
 local glyph=hit:FindFirstChildOfClass("ImageLabel")
 table.insert(signals,{hit=hit,dot=dot,glyph=glyph})
-glyph.ZIndex=3
+if glyph then glyph.ZIndex=3 end
 local function show(active)
 dot.Visible=not active
-glyph.Visible=active
+if glyph then glyph.Visible=active end
 end
 show(false)
 hit.MouseEnter:Connect(function() show(true) end)
 hit.MouseLeave:Connect(function() show(false) end)
 hit.SelectionGained:Connect(function() show(true) end)
 hit.SelectionLost:Connect(function() show(false) end)
+if touch then
+hit.MouseButton1Down:Connect(function() show(true) end)
+hit.MouseButton1Up:Connect(function() show(false) end)
+end
 end
 traffic(b.close,"FF5F57")
 traffic(b.fold,"FEBC2E")
@@ -2286,17 +2290,20 @@ local shift=touch and ((count-1)/2-index)*10 or 0
 local center=pitch/2+shift
 signal.hit.Position=UDim2.fromOffset(x,7)
 signal.dot.Position=UDim2.fromOffset(center-8,14)
-signal.glyph.Position=UDim2.fromOffset(center-8,14)
+if signal.glyph then signal.glyph.Position=UDim2.fromOffset(center-8,14) end
 x+=pitch
 index+=1
 end
 end
 b.badge.Visible=false
+local titleX=x+(touch and 5 or 12)
+local titleW=wide and math.max(40,split-titleX-8) or math.max(60,math.min(120,width-titleX-64))
 c.title.Visible=not wide or not rail or w:GetCollapsed()
-c.title.Position=UDim2.fromOffset(x+(touch and 5 or 12),16)
+c.title.Position=UDim2.fromOffset(titleX,16)
 c.title.TextSize=wide and 14 or 16
-c.title.Size=UDim2.fromOffset(wide and 68 or 100,25)
-c.subtitle.Visible=wide and config.SubTitle~=nil and config.SubTitle~="" and not w:GetCollapsed()
+c.title.Size=UDim2.fromOffset(titleW,25)
+local hasSub=config.SubTitle~=nil and config.SubTitle~=""
+c.subtitle.Visible=wide and hasSub and not w:GetCollapsed()
 b.rail.Position=wide and UDim2.fromOffset(origin,7) or UDim2.new(1,-54,0,7)
 b.rail.Visible=not c.compact and not w:GetCollapsed()
 back(origin,nav)
@@ -2306,7 +2313,7 @@ local finish=wide and width-(config.Searching==false and 62 or 210) or width-58
 b.drag.Position=UDim2.fromOffset(wide and start or x,0)
 local dragEnd=wide and finish or width-(c.compact and 58 or 106)
 b.drag.Size=UDim2.fromOffset(math.max(0,dragEnd-b.drag.Position.X.Offset),57)
-b.heading.Position=UDim2.fromOffset(wide and start or c.pageX,wide and (c.subtitle.Visible and 5 or 15) or 68)
+b.heading.Position=UDim2.fromOffset(wide and start or c.pageX,wide and (hasSub and 5 or 15) or 68)
 b.heading.Size=UDim2.fromOffset(math.max(0,wide and finish-start or width-c.pageX-155),28)
 c.subtitle.Position=UDim2.fromOffset(start,32)
 c.subtitle.Size=UDim2.fromOffset(math.max(0,finish-start),18)
@@ -4118,6 +4125,7 @@ Name = "Banner", Size = UDim2.new(1, -7, 0, 30), AutomaticSize = Enum.AutomaticS
 BackgroundColor3 = Color3.new(1, 1, 1), ClipsDescendants = true,
 }), 12)
 frame:SetAttribute("Kind", kindName)
+indexControl({ Title = args.Title or kindName, Description = args.Content, Icon = args.Icon or kind.icon }, frame)
 make("UIGradient", frame, {
 Rotation = 108, Color = ColorSequence.new(tint, tint:Lerp(Color3.new(1, 1, 1), 0.2)),
 Transparency = NumberSequence.new(0.86, 0.93),
@@ -4453,13 +4461,16 @@ end)
 end
 local function setOpen(value)
 if value and disabled then return end
+if field then
+field.Visible = value
+if field.Text ~= "" then
+open = false
+field.Text = ""
+end
+end
 open = value
 for _, choice in ipairs(choices) do choice.Selectable = value and not disabled end
 tween(arrow, 0.16, { Rotation = value and 180 or 0 })
-if field then
-field.Visible = value
-field.Text = ""
-end
 refresh()
 expand(frame,0.16,value and heightFor() or 50)
 end
@@ -4563,6 +4574,9 @@ end
 for i,v in ipairs(args.Values) do addChoice(i,v) end
 function control:AddOption(value)
 assert(value~=nil and not table.find(args.Values,value),"Duplicate or empty option")
+if multi then
+assert(type(value) == "string" or type(value) == "number" or type(value) == "boolean", "Expected a JSON-compatible option")
+end
 table.insert(args.Values,value)
 addChoice(#args.Values,value)
 if open then setOpen(true) end
@@ -4626,7 +4640,7 @@ BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2,
 make("UIStroke", thumb, { Color = accent, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
 -- The bubble only appears while dragging, so it never clutters the resting card.
 local bubble = round(make("Frame", frame, {
-Name = "SliderBubble", AnchorPoint = Vector2.new(0.5, 1), Size = UDim2.fromOffset(44, 20),
+Name = "SliderBubble", AnchorPoint = Vector2.new(0.5, 1), Size = UDim2.fromOffset(44, 18),
 BackgroundColor3 = accent, Visible = false, ZIndex = 4,
 }), 6)
 local bubbleText = label(bubble, "", 12, UDim2.new(), UDim2.fromScale(1, 1), surface, true)
@@ -4645,7 +4659,7 @@ output.Text, bubbleText.Text = shown, shown
 local ratio = (value - min) / (max - min)
 fill.Size = UDim2.fromScale(ratio, 1)
 thumb.Position = UDim2.fromScale(ratio, 0.5)
-bubble.Position = UDim2.new(ratio, math.round(22-44*ratio), 0, 42)
+bubble.Position = UDim2.new(ratio, math.round(22-44*ratio), 0, 46)
 if notify and args.Callback then args.Callback(value) end
 end
 local focus=make("UIStroke",track,{Color=ink,Thickness=2,Enabled=false})
@@ -4918,8 +4932,7 @@ sat = math.clamp((pos.X - square.AbsolutePosition.X) / square.AbsoluteSize.X, 0,
 val = 1 - math.clamp((pos.Y - square.AbsolutePosition.Y) / square.AbsoluteSize.Y, 0, 1)
 commit()
 elseif mode == "hue" and hueRail.AbsoluteSize.X > 0 then
-hue = math.clamp((pos.X - hueRail.AbsolutePosition.X) / hueRail.AbsoluteSize.X, 0, 1)
-if hue >= 1 then hue = 0 end
+hue = math.clamp((pos.X - hueRail.AbsolutePosition.X) / hueRail.AbsoluteSize.X, 0, 0.9999)
 commit()
 end
 end
@@ -6133,8 +6146,8 @@ c.privateSession=session:GetChildren()
 end
 local fpsIcon = icon(session, "gravity:speedometer", UDim2.fromOffset(9, 91))
 local pingIcon = icon(session, "gravity:antenna-signal", UDim2.fromOffset(9, 115))
-local fps = label(session, "FPS ···", 11, UDim2.fromOffset(32, 89), UDim2.fromOffset(90, 20), muted, true)
-local ping = label(session, "Ping ···", 11, UDim2.fromOffset(32, 113), UDim2.fromOffset(90, 20), muted, true)
+local fps = label(session, "FPS ···", 11, UDim2.fromOffset(32, 89), UDim2.new(1, -40, 0, 20), muted, true)
+local ping = label(session, "Ping ···", 11, UDim2.fromOffset(32, 113), UDim2.new(1, -40, 0, 20), muted, true)
 if config.ShowPlayer==false then
 for _,node in pairs({fpsIcon,pingIcon,fps,ping}) do
 if node then node.Position=node.Position-UDim2.fromOffset(0,79) end
